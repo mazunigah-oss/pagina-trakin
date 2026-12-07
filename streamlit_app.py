@@ -345,64 +345,109 @@ with tabs['Entregas']:
 with tabs['Programa']:
     if gantt.empty:
         st.info('Aún no se ha cargado el programa (carta Gantt). El administrador puede subirlo en "Cargar datos".')
+    st.caption('Se comparan las terrazas de **acceso y living**. Según la carta Gantt, deben estar completas al '
+               'terminar la semana de **"Relleno compactado"** (fila 23) de cada sitio. El fondo de patio no se considera.')
 
-    def hover_programa(z):
+    def semana_relleno(e):
+        """Semana (lunes a viernes) de "Relleno compactado" del sitio: la última del programa."""
+        if not e['termino']:
+            return None
+        fin = date.fromisoformat(e['termino'])
+        return f"{fecha_cl((fin - pd.Timedelta(days=4)).isoformat())} al {fecha_cl(e['termino'])}"
+
+    def plan_terraza(z):
+        """Carta Gantt: completa (ya pasó su relleno compactado), en_ejecucion, pendiente, sin_programa o patio."""
+        if z['zona'] == 'fondo_patio':
+            return 'patio'
+        return {'completo': 'completa', 'en_intervencion': 'en_ejecucion', 'pendiente': 'pendiente'}.get(
+            ES.loc[z['terreno_id'], 'gantt_estado'], 'sin_programa')
+
+    def real_terraza(z):
+        """Información ingresada: entregada, atrasada (debería estar y no está), en_proceso, sin_intervenir o patio."""
+        if z['zona'] == 'fondo_patio':
+            return 'patio'
         e = ES.loc[z['terreno_id']]
-        txt = f"<b>{z['nombre']}</b> · {ZONAS[z['zona']]}"
-        txt += (f"<br>Carta Gantt: {fecha_cl(e['inicio'])} → {fecha_cl(e['termino'])}" if e['termino']
-                else '<br>Sin programa en la carta Gantt')
-        txt += f"<br>Movimiento: {num(100 * e['pct_plan'], 1)} %" if e['pct_plan'] is not None else ''
-        if z['zona'] != 'fondo_patio':
-            txt += '<br>✅ Entregada' if z['estado'] == 'entregado' else f"<br>Entrega: {NOMBRE_ESTADO[z['estado']]}"
+        if z['estado'] == 'entregado':
+            return 'entregada'
+        if e['debe_entregar']:
+            return 'atrasada'
+        if z['estado'] == 'en_proceso' or e['intervencion'] != 'sin_intervenir':
+            return 'en_proceso'
+        return 'sin_intervenir'
+
+    def hover_terraza(z):
+        e = ES.loc[z['terreno_id']]
+        txt = f"<b>{z['nombre']} · {ZONAS[z['zona']]}</b>"
+        if z['zona'] == 'fondo_patio':
+            return txt + '<br>El fondo de patio no se considera'
+        sem = semana_relleno(e)
+        txt += (f'<br>Relleno compactado (Gantt): {sem}' if sem else '<br>Sin programa en la carta Gantt')
+        txt += {'completa': '<br>Gantt: ya debería estar completa', 'en_ejecucion': '<br>Gantt: en ejecución',
+                'pendiente': '<br>Gantt: aún no le toca', 'sin_programa': ''}[plan_terraza(z)]
+        txt += '<br>Real: ' + {'entregada': '✅ Entregada', 'atrasada': '⚠️ No está completa (atrasada)',
+                               'en_proceso': 'En proceso', 'sin_intervenir': 'Sin intervención'}[real_terraza(z)]
+        if z['estado'] == 'entregado' and pd.notna(z['fecha_entrega']):
+            txt += f" el {fecha_cl(z['fecha_entrega'])}"
+        if e['pct_plan'] is not None:
+            txt += f"<br>Movimiento de tierra: {num(100 * e['pct_plan'], 1)} %"
         return txt
 
-    def color_real(tid):
-        e = ES.loc[tid]
-        if e['pct_plan'] is not None and e['pct_plan'] >= C.UMBRAL_REAL_VERDE:
-            return VERDE
-        return AMARILLO if e['intervencion'] != 'sin_intervenir' else GRIS
+    COLOR_PLAN = {'completa': VERDE, 'en_ejecucion': AMARILLO, 'pendiente': GRIS, 'sin_programa': CLARO, 'patio': CLARO}
+    COLOR_REAL = {'entregada': VERDE, 'atrasada': ROJO, 'en_proceso': AMARILLO, 'sin_intervenir': GRIS, 'patio': CLARO}
+    sit = ES[ES['tipo'] == 'sitio']
+    deben, entregados = int(sit['debe_entregar'].sum()), int(sit['entregado'].sum())
+    cumplen = int((sit['debe_entregar'] & sit['entregado']).sum())
+    adelantados = int((~sit['debe_entregar'] & sit['entregado']).sum())
+    en_ejec = sit[sit['gantt_estado'] == 'en_intervencion']
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric('Deberían estar completos (Gantt)', num(deben), help='Sitios cuya semana de "Relleno compactado" ya terminó')
+    k2.metric('Completos (real)', num(entregados), help='Sitios con acceso y living entregados')
+    k3.metric('Atrasados', num(deben - cumplen), delta_color='off',
+              help='Deberían estar completos según la carta Gantt y no lo están')
+    k4.metric('Adelantados', num(adelantados), help='Completos antes de su fecha de la carta Gantt')
 
-    color_gantt = {'completo': VERDE, 'en_intervencion': AMARILLO, 'pendiente': GRIS, None: CLARO}
-    ac_li = zonas['zona'].isin(['acceso', 'living', 'unica'])
-    marcas_gantt = [(*z.centro, '✅') for z in zonas[ac_li].itertuples()
-                    if ES.loc[z.terreno_id, 'gantt_estado'] == 'completo']
-    marcas_real = [(*z.centro, '✅') for z in zonas[ac_li].itertuples() if z.estado == 'entregado']
+    marcas_plan = [(*z['centro'], '✅') for _, z in zonas.iterrows() if plan_terraza(z) == 'completa']
+    marcas_real = [(*z['centro'], {'entregada': '✅', 'atrasada': '⚠️'}[real_terraza(z)]) for _, z in zonas.iterrows()
+                   if real_terraza(z) in ('entregada', 'atrasada')]
     izq, der = st.columns(2)
     with izq:
-        st.markdown(f'#### ¿Cómo deberíamos ir? — carta Gantt al {fecha_cl(dia)}')
-        st.plotly_chart(figura(GEO, filas(zonas), lambda z: color_gantt[ES.loc[z['terreno_id'], 'gantt_estado']],
-                               hover_programa, etiquetas_terraza(), marcas_gantt, alto=560),
+        st.markdown('#### ¿Dónde deberíamos estar? (carta Gantt)')
+        st.plotly_chart(figura(GEO, filas(zonas), lambda z: COLOR_PLAN[plan_terraza(z)], hover_terraza,
+                               etiquetas_terraza(), marcas_plan, alto=600),
                         use_container_width=True, config=CONFIG_FIJO, key='prog_gantt')
-        cont = ES['gantt_estado'].value_counts()
-        leyenda_abajo([(VERDE, f"Debería estar al 100 % ({cont.get('completo', 0)})",
-                        'su programa ya terminó: movimiento completo'),
-                       ('✅', 'Acceso y living deberían estar entregados', ''),
-                       (AMARILLO, f"Debería estar con intervención ({cont.get('en_intervencion', 0)})",
-                        'hoy está dentro de su programa'),
-                       (GRIS, f"Aún no le toca ({cont.get('pendiente', 0)})", ''),
-                       (CLARO, 'Sin programa', 'no está en la carta Gantt')])
+        leyenda_abajo([(VERDE, f'✅ Debería estar completa ({deben} sitios)',
+                        'ya pasó su semana de "Relleno compactado"'),
+                       (AMARILLO, f'En ejecución según la Gantt ({len(en_ejec)} sitios)',
+                        'entre la entrega de plataforma y el relleno compactado'),
+                       (GRIS, 'Aún no le toca', ''),
+                       (CLARO, 'Fondo de patio / sin programa', 'no se considera')])
     with der:
-        st.markdown(f'#### ¿Qué está pasando? — real al {fecha_cl(dia)}')
-        st.plotly_chart(figura(GEO, filas(zonas), lambda z: color_real(z['terreno_id']), hover_programa,
-                               etiquetas_terraza(), marcas_real, alto=560),
+        st.markdown('#### ¿Dónde estamos? (información ingresada)')
+        st.plotly_chart(figura(GEO, filas(zonas), lambda z: COLOR_REAL[real_terraza(z)], hover_terraza,
+                               etiquetas_terraza(), marcas_real, alto=600),
                         use_container_width=True, config=CONFIG_FIJO, key='prog_real')
-        verdes = sum(color_real(t) == VERDE for t in ES.index)
-        amarillos = sum(color_real(t) == AMARILLO for t in ES.index)
-        leyenda_abajo([(VERDE, f'Movimiento sobre 95 % ({verdes})', 'sin ✅ si aún no se entrega'),
-                       ('✅', f"Terraza entregada ({len(marcas_real)})", 'acceso o living'),
-                       (AMARILLO, f'Con intervención ({amarillos})', 'se está trabajando'),
-                       (GRIS, 'Sin intervención', '')])
+        leyenda_abajo([(VERDE, f'✅ Entregada ({entregados} sitios completos)', 'acceso y living entregados'),
+                       (ROJO, f'⚠️ Debería estar completa y no lo está ({deben - cumplen} sitios)',
+                        'su semana de relleno compactado ya pasó'),
+                       (AMARILLO, 'En proceso', 'terraza en proceso o sitio con movimiento de tierra'),
+                       (GRIS, 'Sin intervención', ''),
+                       (CLARO, 'Fondo de patio', 'no se considera')])
 
-    atrasados = ES[ES['cumplimiento'] == 'atrasado']
-    if not atrasados.empty:
-        st.markdown('<br>**⚠️ Sitios que deberían estar entregados y no lo están**', unsafe_allow_html=True)
-        st.dataframe(pd.DataFrame({
-            'Sitio': atrasados['codigo'].map(corto), 'Fecha Gantt': atrasados['termino'].map(fecha_cl),
-            'Acceso': atrasados['acceso'].map(NOMBRE_ESTADO), 'Living': atrasados['living'].map(NOMBRE_ESTADO),
-            'Movimiento': 100 * atrasados['pct_plan'].astype(float)}),
-            hide_index=True, use_container_width=True,
-            column_config={'Movimiento': st.column_config.ProgressColumn('Movimiento', format='%.0f %%', min_value=0,
-                                                                          max_value=100)})
+    icono = {'entregado': '✅', 'en_proceso': '🟡', 'sin_intervenir': '·', None: ''}
+    tabla = sit[sit['termino'].notna()].sort_values(['termino', 'codigo'])
+    estado_txt = lambda e: ('✅ Completo' + (' (adelantado)' if not e['debe_entregar'] else '') if e['entregado']
+                            else '⚠️ Atrasado' if e['debe_entregar'] else
+                            'En ejecución' if e['gantt_estado'] == 'en_intervencion' else 'Aún no le toca')
+    st.markdown('<br>**Detalle por sitio** (ordenado por fecha de relleno compactado)', unsafe_allow_html=True)
+    st.dataframe(pd.DataFrame({
+        'Sitio': tabla['codigo'].map(corto),
+        'Relleno compactado (Gantt)': [semana_relleno(e) for _, e in tabla.iterrows()],
+        'Acceso': tabla['acceso'].map(icono), 'Living': tabla['living'].map(icono),
+        'Estado': [estado_txt(e) for _, e in tabla.iterrows()],
+        'Movimiento': 100 * tabla['pct_plan'].astype(float)}),
+        hide_index=True, use_container_width=True, height=420,
+        column_config={'Movimiento': st.column_config.ProgressColumn('Movimiento', format='%.0f %%', min_value=0,
+                                                                      max_value=100)})
     if not gantt.empty:
         with st.expander('Ver carta Gantt'):
             g = gantt.merge(terrenos[['id', 'codigo']].rename(columns={'id': 'terreno_id'}), on='terreno_id')

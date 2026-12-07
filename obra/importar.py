@@ -17,6 +17,7 @@ import pandas as pd
 from sqlalchemy import delete, insert, select, update
 
 from . import db as T
+from . import gantt_excel
 from .calculos import ahora_chile, hoy_chile
 
 # ---------------------------------------------------------------- lectura
@@ -324,7 +325,9 @@ class Gantt(TipoArchivo):
     id = 'gantt'
     titulo = 'Programa (carta Gantt) de movimiento de tierra'
     modo = 'REEMPLAZA'
-    ayuda = ('Una fila por sitio con la fecha de inicio y término del movimiento de tierra. '
+    ayuda = ('Suba la carta Gantt en Excel tal cual (semanas en columnas): cada sitio va desde "Entrega de '
+             'plataformas" hasta su semana de "Relleno compactado" (fila 23), fecha en que acceso y living deberían '
+             'estar completos. También acepta una tabla con una fila por sitio con la fecha de inicio y término. '
              'Opcional: actividad (escarpe / corte) para programarlas por separado, o zona '
              '(acceso / living / patio) para programar la entrega de una terraza. Reemplaza el programa anterior.')
     columnas = [
@@ -930,7 +933,14 @@ DESHACIBLES = {'viajes': T.viaje, 'ajustes': T.ajuste, 'gantt': T.gantt, 'avance
 def revisar(motor, tipo, contenido, nombre='', opciones=None):
     t = TIPOS[tipo]
     rev = Revision(opciones=dict(opciones or {}))
-    T.sembrar(motor)  # asegura que existan todas las actividades (ej. 'adicional' en bases antiguas)
+    T.sembrar(motor)
+    if tipo == 'gantt' and (nombre.lower().endswith(('.xlsx', '.xlsm')) or contenido[:2] == b'PK') \
+            and gantt_excel.es_gantt_semanal(contenido):
+        # carta Gantt tal cual (semanas en columnas): cada sitio hasta su semana de "Relleno compactado"
+        filas, _ = gantt_excel.programa(contenido)
+        contenido, nombre = gantt_excel.a_csv(filas), 'programa_gantt.csv'
+        rev.avisos.append((None, f'Carta Gantt en Excel: {len(filas)} sitios ({filas[0][3]}). '
+                                 'La fecha de término de cada sitio es su semana de "Relleno compactado".'))  # asegura que existan todas las actividades (ej. 'adicional' en bases antiguas)
     try:
         df = leer_tabla(contenido, nombre, {k for c in t.columnas for k in (c.campo, *c.alias)}
                         | getattr(t, 'conocidas_extra', set()))

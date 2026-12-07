@@ -559,3 +559,43 @@ def test_reiniciar_borra_todo(motor):
     t = tablas(motor)
     assert t['ajuste'].empty and t['viaje'].empty and C.leer(motor, 'carga').empty
     assert t['actividad']['volumen_proyectado_m3'].sum() == 0 and len(t['terreno']) == 50
+
+
+def test_gantt_excel_se_sube_directo_hasta_relleno_compactado(motor):
+    """La carta Gantt en Excel se puede subir tal cual: cada sitio termina en su semana de "Relleno compactado"
+    (las tareas posteriores, como muros o casas, no cuentan)."""
+    import openpyxl
+    from datetime import datetime, timedelta
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for i in range(6):
+        c = openpyxl.utils.get_column_letter(3 + i)
+        ws[f'{c}3'] = datetime(2026, 9, 7) + timedelta(days=7 * i)
+        ws[f'{c}4'] = datetime(2026, 9, 11) + timedelta(days=7 * i)
+    ws['B12'], ws['C12'] = 'Entrega de plataformas por urbanizadoa.', '6-5'
+    ws['B23'], ws['D23'], ws['E23'] = 'Relleno compactado.', '6-5', '2-1'
+    ws['B26'], ws['H26'] = 'Excavación a maquina muros contención medianeros ZC.', '6-5'
+    buf = io.BytesIO()
+    wb.save(buf)
+    rev = cargar(motor, 'gantt', buf.getvalue(), 'GANTT.xlsx')
+    assert rev.ok and not rev.errores
+    g = tablas(motor)['gantt'].merge(tablas(motor)['terreno'][['id', 'codigo']], left_on='terreno_id', right_on='id')
+    r = g.set_index('codigo')
+    assert (r.loc['S-06', 'inicio'], r.loc['S-06', 'termino']) == ('2026-09-07', '2026-09-18')
+    assert r.loc['S-02', 'termino'] == '2026-09-25'
+    t = tablas(motor)
+    es = C.estado_sitios(t['terreno'], C.volumenes(t['actividad'], t['viaje'], t['ajuste']), t['zona'].merge(
+        t['terreno'][['id']].rename(columns={'id': 'terreno_id'})), t['gantt'], '2026-09-21').set_index('codigo')
+    assert es.loc['S-06', 'debe_entregar'] and not es.loc['S-02', 'debe_entregar']
+
+
+def test_plano_nuevo_actualiza_terrazas_sin_perder_estados(motor):
+    import json
+    from sqlalchemy import update
+    cargar(motor, 'entregas', b'sitio;zona;estado;fecha_entrega\n5;acceso;entregado;2026-10-01\n')
+    with motor.begin() as con:  # simula una base creada con el plano anterior
+        con.execute(update(T.zona).values(poligono='[[0,0],[1,0],[1,1]]', area_m2=1))
+        T.sincronizar_geometria(con, json.loads(T.GEOMETRIA.read_text()))
+    z = tablas(motor)['zona'].merge(tablas(motor)['terreno'][['id', 'codigo']], left_on='terreno_id', right_on='id')
+    assert (z['area_m2'] > 1).all() and len(z) == 146
+    assert z[(z['codigo'] == 'S-05') & (z['zona'] == 'acceso')]['estado'].iloc[0] == 'entregado'

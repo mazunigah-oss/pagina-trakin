@@ -6,7 +6,7 @@ from sqlalchemy import (Column, Float, ForeignKey, Integer, MetaData, String, Ta
                         create_engine, delete, event, func, insert, select, update)
 
 RAIZ = Path(__file__).resolve().parent.parent
-VERSION = '2026-11-04 s'  # se muestra en la app para saber qué versión está publicada
+VERSION = '2026-12-07 plano v3'  # se muestra en la app para saber qué versión está publicada
 GEOMETRIA = RAIZ / 'data' / 'geometria.json'
 # escarpe y corte (excavación) de cada sitio; adicional = volumen extra a botadero
 TIPOS_ACTIVIDAD = ('escarpe', 'corte', 'adicional')
@@ -192,6 +192,7 @@ def sembrar(motor):
                       if (tid, x) not in existentes]
             if faltan:
                 con.execute(insert(actividad), faltan)
+            sincronizar_geometria(con, json.loads(GEOMETRIA.read_text()))
             return
         geo = json.loads(GEOMETRIA.read_text())
         ids = {}
@@ -205,6 +206,25 @@ def sembrar(motor):
                                                  estado='sin_intervenir') for x in TIPOS_ACTIVIDAD])
         con.execute(insert(zona), [dict(terreno_id=ids[z['terreno']], zona=z['zona'], poligono=json.dumps(z['puntos']),
                                         area_m2=z['area_m2'], estado='sin_intervenir') for z in geo['zonas']])
+
+
+def sincronizar_geometria(con, geo):
+    """Bases ya creadas: actualiza el dibujo y la superficie de cada terraza cuando cambia el plano
+    (data/geometria.json). Los estados de entrega y fechas se mantienen."""
+    ids = {r.codigo: r.id for r in con.execute(select(terreno.c.id, terreno.c.codigo))}
+    actuales = {(r.terreno_id, r.zona): r for r in con.execute(select(zona.c.id, zona.c.terreno_id, zona.c.zona,
+                                                                         zona.c.poligono, zona.c.area_m2))}
+    for z in geo['zonas']:
+        tid = ids.get(z['terreno'])
+        if tid is None:
+            continue
+        poligono = json.dumps(z['puntos'])
+        r = actuales.get((tid, z['zona']))
+        if r is None:
+            con.execute(insert(zona).values(terreno_id=tid, zona=z['zona'], poligono=poligono, area_m2=z['area_m2'],
+                                            estado='sin_intervenir'))
+        elif r.poligono != poligono or r.area_m2 != z['area_m2']:
+            con.execute(update(zona).where(zona.c.id == r.id).values(poligono=poligono, area_m2=z['area_m2']))
 
 
 def _quitar_duplicados(con):

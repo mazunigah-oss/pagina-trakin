@@ -14,7 +14,7 @@ Requerimientos y decisiones: [`docs/01-analisis-requerimientos.md`](docs/01-anal
 |---|---|
 | Resumen | Movimiento de camiones del día anterior; avance de movimiento de tierra, extra y cumplimiento; **Mapa de intervención** (sitios al 100 % / con intervención, ⚠️ = movimiento extra) y **Mapa de entregas y cumplimiento** (acceso y living: ✅ entregada, ⚠️ debería estar entregada según la carta Gantt) |
 | Entregas | Mapa de entregas y detalle por sitio: estado de cada terraza, fecha de la carta Gantt y cumplimiento |
-| Programa | Dos mapas: cómo deberíamos ir según la carta Gantt (verde = 100 % y ✅ entregados, amarillo = con intervención) y qué está pasando (✅ entregados, verde = movimiento sobre 95 %, amarillo = con intervención) |
+| Programa | Dos mapas de las terrazas de acceso y living: dónde deberíamos estar según la carta Gantt (✅ verde = ya pasó su semana de "Relleno compactado", fila 23; amarillo = en ejecución; gris = aún no le toca) y dónde estamos según la información ingresada (✅ verde = entregada, ⚠️ rojo = debería estar completa y no lo está, amarillo = en proceso). Indicadores y detalle por sitio |
 | Movimiento de tierra | Escarpe, corte y extra como en la hoja resumen; mapa por sitio (clic para ver el detalle) con notas 📌 (responsable, fecha y hora; el administrador agrega actualizaciones) |
 | Tickets | Tickets de la máquina filtrables por fecha |
 | Cargar datos *(admin)* | Subida de archivos con revisión previa, historial y deshacer |
@@ -37,9 +37,12 @@ En [`data/carga_inicial/`](data/carga_inicial) están los datos de obra listos p
 
 Volumen proyectado = esponjado (excavación × 1,43), que es lo que trasladan los camiones.
 
-La carta Gantt en Excel (semanas en columnas, celdas como `6-5` = sitios 6 y 5) se convierte con
+La carta Gantt en Excel (semanas en columnas, celdas como `6-5` = sitios 6 y 5) **se puede subir tal cual** en
+*Cargar datos → Programa*: cada sitio va del lunes de "Entrega de plataformas" al viernes de su semana de
+**"Relleno compactado"** (fila 23), fecha en que acceso y living deberían estar completos; las tareas posteriores
+(muros, casas) no se consideran. También se puede convertir antes con
 `python scripts/gantt_excel_a_csv.py Gantt.xlsx data/carga_inicial/5_programa_gantt.csv`. Cada sitio va del lunes
-de su primera tarea ("Entrega de plataformas") al viernes de la última ("Relleno compactado").
+de su primera tarea ("Entrega de plataformas") al viernes de "Relleno compactado".
 `5_programa_gantt_detalle.csv` tiene cada tarea por semana, solo como respaldo (no se sube).
 
 ## Actualización al 19/10/2026
@@ -48,6 +51,12 @@ En [`data/carga_2026-10-19/`](data/carga_2026-10-19) está el avance al 16/10 (p
 camino), los tickets del 19/10 y las terrazas entregadas (solo acceso y living), con el documento
 [`avance_al_19-10-2026.md`](data/carga_2026-10-19/avance_al_19-10-2026.md) que explica los supuestos.
 Se cargan sobre lo anterior en el orden indicado en ese documento.
+
+## Plano (v3, 07/12/2026)
+
+`data/geometria.json` se genera desde el plano corregido por Fer (v3: solo tramos rectos, sitios divididos en acceso,
+living y fondo de patio) con `python scripts/geometria_desde_geojson.py data/fuente/plano_dashboard_v3.geojson`.
+Al publicar, las bases ya creadas actualizan el dibujo y la superficie de cada terraza sin perder estados ni fechas.
 
 ## Versión Excel con macros (sin internet)
 
